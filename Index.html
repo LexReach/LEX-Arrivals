@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- iOS App Icon and Standalone mode configurations -->
+    <title>LEX Arrivals</title>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="LEX Arrivals">
+    
+    <!-- Load React, ReactDOM, and Babel for standalone React execution -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        body { background-color: #000; color: #fff; overscroll-behavior-y: none; }
+        ::-webkit-scrollbar { width: 0px; background: transparent; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        // --- HARDWIRED AIRLABS API KEY ---
+        const AIRLABS_API_KEY = '901cbd0e-ea72-40ba-88b3-8fcf01d25037';
+
+        // --- ICONS ---
+        const AlertTriangle = ({className}) => (
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        );
+        const RefreshCw = ({className}) => (
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+        );
+        const Plane = ({className}) => (
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.2-1.1.7l-1.3 2.6c-.2.4-.1 1 .3 1.3L9 14l-2 2-3-1c-.5-.2-1-.1-1.3.3l-1-3 2-2 3.2 6.3c.3.4.9.5 1.3.3l2.6-1.3c.5-.2.8-.6.7-1.1Z"/></svg>
+        );
+        const ArrowRight = ({className}) => (
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+        );
+
+        // --- AIRPORT KNOWLEDGE BASE ---
+        const AIRLINE_MAP = {
+            'DL': { name: 'Delta', color: 'text-red-400' },
+            'AA': { name: 'American', color: 'text-blue-400' },
+            'UA': { name: 'United', color: 'text-blue-300' },
+            'G4': { name: 'Allegiant', color: 'text-orange-400' },
+            'MX': { name: 'Breeze', color: 'text-cyan-400' }
+        };
+
+        const AIRCRAFT_MAP = {
+            'CRJ2': { pax: 50, size: 'sm' }, 'CR2': { pax: 50, size: 'sm' },
+            'CRJ7': { pax: 70, size: 'sm' }, 'CR7': { pax: 70, size: 'sm' },
+            'CRJ9': { pax: 76, size: 'sm' }, 'CR9': { pax: 76, size: 'sm' },
+            'E145': { pax: 50, size: 'sm' }, 'ER4': { pax: 50, size: 'sm' },
+            'E170': { pax: 70, size: 'sm' }, 'E70': { pax: 70, size: 'sm' },
+            'E175': { pax: 76, size: 'sm' }, 'E75': { pax: 76, size: 'sm' }, 'E75S': { pax: 76, size: 'sm' },
+            'A319': { pax: 128, size: 'md' },
+            'A320': { pax: 150, size: 'md' },
+            'B712': { pax: 110, size: 'md' }, '717': { pax: 110, size: 'md' },
+            'B737': { pax: 143, size: 'lg' }, '737': { pax: 143, size: 'lg' },
+            'B738': { pax: 160, size: 'lg' }, '738': { pax: 160, size: 'lg' }
+        };
+
+        function App() {
+            const [flights, setFlights] = useState([]);
+            const [currentTime, setCurrentTime] = useState(new Date());
+            const [isRefreshing, setIsRefreshing] = useState(false);
+            const [errorMsg, setErrorMsg] = useState(null);
+            const [lastRefreshTime, setLastRefreshTime] = useState(null);
+
+            // Keeps the clock ticking every second (Does NOT fetch data)
+            useEffect(() => {
+                const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+                return () => clearInterval(timer);
+            }, []);
+
+            // The one and only function that hits your API limit
+            const fetchFlights = async () => {
+                setIsRefreshing(true);
+                setErrorMsg(null);
+                
+                try {
+                    const url = `https://airlabs.co/api/v9/schedules?arr_iata=LEX&api_key=${AIRLABS_API_KEY}`;
+                    const response = await fetch(url);
+                    const data = await response.json();
+
+                    if (data.error) {
+                        throw new Error(data.error.message || "AirLabs API rejected the request.");
+                    }
+
+                    const rawFlights = data.response || [];
+                    
+                    const processedFlights = rawFlights.map(flight => {
+                        // AirLabs time format: "YYYY-MM-DD HH:mm"
+                        const timeStr = flight.arr_estimated || flight.arr_time;
+                        
+                        // Failsafe: if the API sends a flight with no schedule time, drop it
+                        if (!timeStr) return null; 
+
+                        const arrTime = new Date(timeStr.replace(' ', 'T'));
+                        
+                        const airlineCode = flight.airline_iata || 'UNK';
+                        const airlineInfo = AIRLINE_MAP[airlineCode] || { name: airlineCode, color: 'text-gray-300' };
+                        
+                        const acCode = flight.aircraft_icao || 'UNK';
+                        const acInfo = AIRCRAFT_MAP[acCode] || { pax: '--', size: 'md' };
+                        
+                        return {
+                            id: flight.flight_iata || Math.random().toString(),
+                            airline: airlineInfo,
+                            flightNum: flight.flight_iata || 'UNK',
+                            origin: flight.dep_iata || 'UNK',
+                            arrivalTime: arrTime,
+                            status: flight.status ? flight.status.toLowerCase() : 'scheduled',
+                            aircraft: { type: acCode, pax: acInfo.pax, size: acInfo.size },
+                        };
+                    });
+
+                    // Remove nulls and sort chronologically
+                    const sorted = processedFlights
+                        .filter(f => f && !isNaN(f.arrivalTime.getTime()))
+                        .sort((a, b) => a.arrivalTime - b.arrivalTime);
+
+                    setFlights(sorted);
+                    setLastRefreshTime(new Date());
+                } catch (err) {
+                    console.error(err);
+                    setErrorMsg("API Connection Error. Check your signal or API limits.");
+                } finally {
+                    setIsRefreshing(false);
+                }
+            };
+
+            // Fetch once when the app is first opened
+            useEffect(() => { 
+                fetchFlights(); 
+            }, []);
+
+            // FILTER ENGINE: Only show flights up to 4:00 AM of the "current shift"
+            const visibleFlights = useMemo(() => {
+                const now = currentTime;
+                
+                const cutoff = new Date(now);
+                if (now.getHours() < 4) {
+                    cutoff.setHours(4, 0, 0, 0);
+                } else {
+                    cutoff.setDate(cutoff.getDate() + 1);
+                    cutoff.setHours(4, 0, 0, 0);
+                }
+
+                return flights.filter(f => {
+                    const minutesDiff = (f.arrivalTime - now) / 60000;
+                    // Show flights that landed up to 1 hour ago, AND arrive before the 4 AM cutoff
+                    return minutesDiff > -60 && f.arrivalTime <= cutoff;
+                });
+            }, [flights, currentTime]);
+
+            const upcomingSurge = useMemo(() => {
+                const futureFlights = visibleFlights.filter(f => f.arrivalTime > currentTime && f.status !== 'cancelled');
+                for (let i = 0; i < futureFlights.length - 2; i++) {
+                    const timeWindow = (futureFlights[i+2].arrivalTime - futureFlights[i].arrivalTime) / 60000;
+                    const minsUntilFirst = (futureFlights[i].arrivalTime - currentTime) / 60000;
+                    
+                    if (timeWindow <= 45 && minsUntilFirst > 0 && minsUntilFirst <= 90) {
+                        return { active: true, minutesUntil: Math.round(minsUntilFirst), count: 3 };
+                    }
+                }
+                return { active: false };
+            }, [visibleFlights, currentTime]);
+
+            const formatTime = (date) => date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+
+            return (
+                <div className="min-h-screen pb-10 font-sans text-gray-100 bg-black">
+                    {/* STICKY HEADER - with dynamic island padding */}
+                    <div 
+                        className="sticky top-0 z-50 flex items-center justify-between p-3 border-b border-gray-800 shadow-2xl bg-black/95 backdrop-blur-md"
+                        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+                    >
+                        <div className="flex items-baseline gap-3">
+                            <div className="text-4xl font-black tracking-tighter text-white">
+                                {currentTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                            </div>
+                            <div className="text-lg font-bold tracking-widest text-gray-500 uppercase">LEX</div>
+                        </div>
+                        
+                        <div className="flex items-center gap-3">
+                            {upcomingSurge.active && (
+                                <div className="flex items-center gap-2 px-3 py-1.5 font-bold text-black rounded-lg shadow-[0_0_15px_rgba(245,158,11,0.5)] bg-amber-500 animate-pulse">
+                                    <AlertTriangle className="w-5 h-5" />
+                                    <div className="text-sm leading-tight">SURGE: {upcomingSurge.minutesUntil}m</div>
+                                </div>
+                            )}
+                            
+                            <button 
+                                onClick={fetchFlights} 
+                                disabled={isRefreshing} 
+                                className={`p-3 rounded-xl bg-gray-900 border border-gray-700 active:bg-gray-800 transition-all ${isRefreshing ? 'opacity-50' : ''}`}
+                            >
+                                <RefreshCw className={`w-6 h-6 ${isRefreshing ? 'animate-spin text-blue-400' : 'text-gray-300'}`} />
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* LAST UPDATED BANNER */}
+                    {lastRefreshTime && (
+                        <div className="flex justify-between px-4 py-1.5 text-[10px] font-bold tracking-widest text-gray-600 uppercase bg-gray-950 border-b border-gray-900">
+                            <span>API Status: Live</span>
+                            <span>Updated: {formatTime(lastRefreshTime)}</span>
+                        </div>
+                    )}
+
+                    {errorMsg && (
+                        <div className="flex items-center justify-between p-3 text-sm font-bold text-red-200 border-b border-red-500 bg-red-900/50">
+                            <span>{errorMsg}</span>
+                            <button onClick={() => setErrorMsg(null)} className="underline text-red-400">Dismiss</button>
+                        </div>
+                    )}
+
+                    {/* TABLE HEADER */}
+                    <div className="grid grid-cols-[80px_1fr_60px] gap-3 px-3 py-2 text-xs font-bold tracking-wider text-gray-500 uppercase border-b border-gray-900 mt-2">
+                        <div>Time</div><div>Flight & Origin</div><div className="text-right">Pax</div>
+                    </div>
+
+                    {/* FLIGHT LIST */}
+                    <div className="flex flex-col">
+                        {visibleFlights.length === 0 && !isRefreshing && !errorMsg && (
+                            <div className="p-10 font-bold text-center text-gray-600">
+                                <Plane className="w-12 h-12 mx-auto mb-3 opacity-20" />
+                                No more flights scheduled for this shift.
+                            </div>
+                        )}
+
+                        {visibleFlights.map((flight) => {
+                            const minutesDiff = (flight.arrivalTime - currentTime) / 60000;
+                            const isNextUp = flight.arrivalTime > currentTime && minutesDiff < 60;
+                            const isCanceled = flight.status === 'cancelled';
+                            const isLanded = flight.status === 'landed' || minutesDiff < 0;
+                            
+                            let rowStyle = 'bg-black border-gray-800';
+                            let timeColor = 'text-white';
+                            
+                            if (isLanded) {
+                                rowStyle = 'opacity-40 bg-gray-950 border-gray-900';
+                                timeColor = 'text-gray-500';
+                            } else if (minutesDiff > 0 && minutesDiff <= 45 && !isCanceled) {
+                                rowStyle = 'bg-amber-900/10 border-amber-900/30';
+                            }
+
+                            return (
+                                <div key={flight.id} className={`flex items-center gap-3 px-3 py-3 transition-colors border-b ${rowStyle}`}>
+                                    <div className="w-[80px] flex-shrink-0">
+                                        <div className={`text-xl font-black tracking-tight ${timeColor}`}>
+                                            {formatTime(flight.arrivalTime)}
+                                        </div>
+                                        <div className={`text-xs font-bold uppercase mt-0.5 ${isLanded ? 'text-gray-600' : (isCanceled ? 'text-red-500' : 'text-green-500')}`}>
+                                            {isLanded ? 'Landed' : (isCanceled ? 'Canceled' : 'Incoming')}
+                                        </div>
+                                    </div>
+
+                                    <div className="flex-grow min-w-0">
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-2xl font-bold tracking-tight text-gray-100 truncate">
+                                                {flight.origin}
+                                            </span>
+                                            {isNextUp && !isCanceled && <ArrowRight className="w-4 h-4 text-amber-500 animate-pulse" />}
+                                        </div>
+                                        <div className="flex items-center gap-2 mt-0.5">
+                                            <span className={`text-sm font-bold ${flight.airline.color}`}>{flight.airline.name}</span>
+                                            <span className="text-xs font-mono text-gray-500 truncate">{flight.flightNum}</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="w-[60px] flex-shrink-0 text-right">
+                                        <div className={`flex items-center justify-end gap-1 text-lg font-bold ${flight.aircraft.size === 'lg' ? 'text-emerald-400' : 'text-gray-300'}`}>
+                                            {flight.aircraft.pax}
+                                        </div>
+                                        <div className="w-full mt-0.5 overflow-hidden text-xs font-bold text-gray-500 uppercase truncate text-ellipsis">
+                                            {(flight.aircraft.type || '').replace('-', '')}
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
